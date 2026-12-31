@@ -28,19 +28,23 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Past seasons, so they are downloaded only once
+      - name: Past seasons and today's prices, so they are downloaded only once
         uses: actions/cache@v6
         with:
-          path: data/*.zip
+          path: |
+            data/*.zip
+            data/odds_api_*.json
           key: seasons-${{ github.run_id }}
           restore-keys: seasons-
       - run: pip install --quiet -r requirements-online.txt
       # If the football data can't be reached this stops, and the page stays as it is.
-      # Only the last lines are shown: this log is public and the engine isn't.
+      # Only its own messages are shown: this log is public and the engine isn't.
       - name: New matches and their chances
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}  # optional, fills missing days
         run: |
           python -m betslip phone --online > log.txt 2>&1 || { tail -n 1 log.txt; exit 1; }
-          tail -n 2 log.txt
+          grep -E '^(note|warning|No upcoming|Matches)' log.txt
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
