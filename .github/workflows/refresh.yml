@@ -1,0 +1,77 @@
+# Fetches new matches, works out the chances and updates the page.
+# Runs by itself four times a day. "Run workflow" does it right away.
+# The engine is private: it is read with a key that can do nothing else.
+name: Refresh the page
+
+on:
+  schedule:
+    - cron: "23 5,11,16,20 * * *"  # UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: refresh
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Folfed/betslip-engine
+          ssh-key: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Past seasons, so they are downloaded only once
+        uses: actions/cache@v6
+        with:
+          path: data/*.zip
+          key: seasons-${{ github.run_id }}
+          restore-keys: seasons-
+      - run: pip install --quiet -r requirements-online.txt
+      # If the football data can't be reached this stops, and the page stays as it is.
+      # Only the last lines are shown: this log is public and the engine isn't.
+      - name: New matches and their chances
+        run: |
+          python -m betslip phone --online > log.txt 2>&1 || { tail -n 1 log.txt; exit 1; }
+          tail -n 2 log.txt
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - id: page
+        uses: actions/deploy-pages@v5
+
+  # GitHub switches a schedule off after 60 days without a change to the project.
+  stay-awake:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -lt $(( 20 * 86400 )) ] && exit 0
+          date -u "+Still refreshing on %d %B %Y" > awake.txt
+          git add awake.txt
+          git -c user.name="Betslip" -c user.email="betslip@users.noreply.github.com" \
+            commit --quiet --message "Still refreshing"
+          git push --quiet
